@@ -24,6 +24,11 @@
   };
   const bookmarks = () => LS.get('bookmarks', []);
   const effOp = e => (e && e.shiftKey ? (op === 'copy' ? 'move' : 'copy') : op);
+  // Windows-like: dragging inside one pane moves (Shift = copy); across panes follows the 复制/移动 toggle (Shift inverts).
+  const dragOp = (e, targetId) => {
+    if (drag && drag.pane === targetId) return e && e.shiftKey ? 'copy' : 'move';
+    return effOp(e);
+  };
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
   // Windows-style clipboard for copy/cut/paste between folders (and panes).
@@ -668,7 +673,7 @@
       // Dropping into the folder the items already came from does nothing (copy-duplicate is done via copy+rename dialog).
       if (drag.pane === this.id && dest === drag.dir) return;
       e.preventDefault();
-      e.dataTransfer.dropEffect = effOp(e) === 'move' ? 'move' : 'copy';
+      e.dataTransfer.dropEffect = dragOp(e, this.id) === 'move' ? 'move' : 'copy';
       (row || this.list).classList.add('drop-target');
     }
     onDrop(e) {
@@ -676,10 +681,11 @@
       e.preventDefault();
       const { dest } = this.dropTarget(e);
       const d = drag;
+      const o = dragOp(e, this.id);
       drag = null;
       clearDropHints();
       if (d.pane === this.id && dest === d.dir) return;
-      doTransfer(d.names.map(n => joinPath(d.dir, n)), dest, effOp(e));
+      doTransfer(d.names.map(n => joinPath(d.dir, n)), dest, o);
     }
   }
 
@@ -803,7 +809,7 @@
     inited = true;
     page.innerHTML = `
       <div class="page-header">
-        <div><h1>文件管理</h1><p>把文件从一栏拖到另一栏即可传输；拖到文件夹上进入该文件夹；按住 Shift 反转「复制/移动」</p></div>
+        <div><h1>文件管理</h1><p>同一栏内拖到文件夹＝移动；拖到另一栏＝按右侧「复制/移动」传输；按住 Shift 切换为另一种</p></div>
         <div class="f-toolbar">
           <span class="field-label" style="margin:0">拖动时</span>
           <div class="seg"><button data-op="copy">复制</button><button data-op="move">移动</button></div>
