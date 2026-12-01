@@ -11,7 +11,8 @@ const ICONS = {
 };
 
 // ── Navigation ────────────────────────────────────────────────
-function goPage(page) {
+function goPage(page, keepEdit) {
+  if (page !== 'add' || !keepEdit) { if (editing) { editing = null; setEditUI(false); } }
   document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === page));
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
   try { history.replaceState(null, '', '#' + page); } catch {}
@@ -230,7 +231,8 @@ function mountCardHTML(m, showDetail) {
     ? `<button class="btn btn-danger btn-sm" onclick="doUnmount('${esc(m.label)}')">卸载</button>`
     : `<button class="btn btn-success btn-sm" onclick="doMount('${esc(m.label)}')">挂载</button>`;
   const moreBtn = showDetail
-    ? `<button class="btn btn-ghost btn-sm" onclick="doShow('${esc(m.label)}')">详情</button>
+    ? `<button class="btn btn-ghost btn-sm" onclick="doEdit('${esc(m.label)}')">编辑</button>
+       <button class="btn btn-ghost btn-sm" onclick="doShow('${esc(m.label)}')">详情</button>
        <button class="btn btn-danger btn-sm" onclick="doRemove('${esc(m.label)}')">删除</button>`
     : '';
   return `<div class="mount-card">
@@ -301,9 +303,61 @@ function onSvcChange() {
   document.getElementById('webdav-extra').style.display = (svc === 'webdav' || svc === 'ftp') ? 'block' : 'none';
 }
 
+let editing = null; // {label, hadSecret}
+const FIELD_BY_FLAG = {
+  '--username': 'add-username', '--private-key-file': 'add-keyfile', '--alt-address': 'add-alt',
+  '--charset': 'add-charset', '--tls': 'add-tls', '--http-timeout': 'add-timeout',
+  '--bucket': 'add-bucket', '--endpoint': 'add-endpoint', '--access-key-id': 'add-akid', '--region': 'add-region',
+  '--mount-path': 'add-mountpath', '--bandwidth-download': 'add-bwdown', '--bandwidth-upload': 'add-bwup',
+};
+function setEditUI(on) {
+  document.getElementById('add-title').textContent = on ? `编辑存储：${editing.label}` : '添加存储';
+  document.getElementById('add-sub').textContent = on
+    ? '保存时会先卸载、再用新参数重建该存储（标签不变）。密码不会回显，需要重新填写。'
+    : '根据存储类型填写对应参数';
+  document.getElementById('btn-add-txt').textContent = on ? '保存修改' : '添加并挂载';
+  document.getElementById('btn-add-cancel').style.display = on ? '' : 'none';
+  document.getElementById('add-service').disabled = on;
+  document.getElementById('add-label').disabled = on;
+}
+function cancelEdit() { editing = null; setEditUI(false); goPage('mounts'); }
+async function doEdit(label) {
+  const [ls, r] = await Promise.all([api('GET', '/list'), api('GET', `/show/${encodeURIComponent(label)}`)]);
+  const m = (ls.mounts || []).find(x => x.label === label) || {};
+  if (!r.ok || !r.sections) { toast('❌ 读取配置失败：' + (r.output || ''), true); return; }
+  const remote = String(m.remote || '');
+  const sch = (remote.match(/^(\w+):\/\//) || [])[1];
+  let svc = ({ http: 'webdav', https: 'webdav', ftps: 'ftp' })[sch] || sch || String(m.storage || '').toLowerCase();
+  const sel = document.getElementById('add-service');
+  if (![...sel.options].some(o => o.value === svc)) svc = String(m.storage || '').toLowerCase();
+  editing = { label, hadSecret: false };
+  sel.value = svc; onSvcChange();
+  document.querySelectorAll('#page-add input, #page-add select').forEach(el => {
+    if (el.id === 'add-service') return;
+    if (el.type === 'checkbox') el.checked = false; else if (el.tagName === 'INPUT') el.value = '';
+  });
+  document.getElementById('add-label').value = label;
+  document.getElementById('add-address').value = remote;
+  for (const rows of Object.values(r.sections)) for (const x of Object.values(rows)) {
+    const val = x.value || '';
+    const masked = val.includes('***');
+    if (x.flag === '--password' || x.flag === '--secret-access-key') { if (masked || val) editing.hadSecret = true; continue; }
+    if (x.flag === '--address' && val) document.getElementById('add-address').value = val;
+    if (x.flag === '--read-only') document.getElementById('add-readonly').checked = /^(true|yes|on|1)$/i.test(val);
+    else if (x.flag === '--public') document.getElementById('add-public').checked = /^(true|yes|on|1)$/i.test(val);
+    else if (FIELD_BY_FLAG[x.flag] && val && !masked) document.getElementById(FIELD_BY_FLAG[x.flag]).value = val;
+  }
+  if (!document.getElementById('add-mountpath').value && m.mountPath) document.getElementById('add-mountpath').value = m.mountPath;
+  document.getElementById('add-result').style.display = 'none';
+  goPage('add', true);
+  setEditUI(true);
+}
+
 async function doAdd() {
   const btn = document.getElementById('btn-add');
-  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> 添加中...';
+  if (editing && editing.hadSecret && !v('add-password') && !v('add-sak')
+      && !confirm('密码/密钥留空会导致重建后没有密码（原密码无法读取）。仍要继续吗？')) return;
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> ' + (editing ? '保存中...' : '添加中...');
   const svc = document.getElementById('add-service').value;
 
   const body = {
@@ -333,14 +387,17 @@ async function doAdd() {
     body.region          = v('add-region');
   }
 
-  const r = await api('POST', '/add', body);
+  if (editing) body.oldLabel = editing.label;
+  const r = await api('POST', editing ? '/edit' : '/add', body);
   document.getElementById('add-result').style.display = 'block';
   const out = document.getElementById('add-out');
   out.textContent = r.output || '(无输出)';
   out.className   = 'terminal' + (r.ok ? '' : '');
-  toast(r.ok ? '✅ 存储添加成功' : '❌ 添加失败，查看结果', !r.ok);
+  const wasEdit = !!editing;
+  toast(r.ok ? (wasEdit ? '✅ 已保存修改' : '✅ 存储添加成功') : '❌ ' + (wasEdit ? '保存失败' : '添加失败') + '，查看结果', !r.ok);
   btn.disabled = false;
-  btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg> 添加并挂载';
+  btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg> <span id="btn-add-txt"></span>';
+  if (wasEdit && r.ok) { editing = null; setEditUI(false); goPage('mounts'); } else setEditUI(wasEdit);
 }
 
 function v(id) { return document.getElementById(id)?.value?.trim() || ''; }

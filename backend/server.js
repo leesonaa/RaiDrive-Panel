@@ -372,7 +372,7 @@ app.get('/api/show/:label', async (req, res) => {
 
 // ── POST /api/add ─────────────────────────────────────────
 // Handles all service types with correct argument patterns
-app.post('/api/add', async (req, res) => {
+function buildAddArgs(body) {
   const {
     service, label, mountPath, readOnly, publicAccess,
     bandwidthDown, bandwidthUp,
@@ -382,9 +382,9 @@ app.post('/api/add', async (req, res) => {
     // S3-compatible services (s3/minio/aws/cloudflare/backblaze/...)
     bucket, endpoint, accessKeyId, secretAccessKey,
     region,
-  } = req.body;
+  } = body;
 
-  if (!service) return res.status(400).json({ ok: false, output: 'service is required' });
+  if (!service) return { error: 'service is required' };
 
   const PROTOCOL_SERVICES = ['sftp', 'ftp', 'webdav'];
   const S3_SERVICES = ['s3', 'minio', 'aws', 'cloudflare', 'backblaze', 'digitalocean',
@@ -395,7 +395,7 @@ app.post('/api/add', async (req, res) => {
 
   if (PROTOCOL_SERVICES.includes(service)) {
     // Pattern: raidrivecli add sftp sftp://user@host/path [options]
-    if (!address) return res.status(400).json({ ok: false, output: 'address is required for ' + service });
+    if (!address) return { error: 'address is required for ' + service };
     args.push(address);
     pushOpt(args, '--username', username);
     // Use --password=<value> to avoid raidrivecli treating @xxx as response file.
@@ -406,7 +406,7 @@ app.post('/api/add', async (req, res) => {
     pushOpt(args, '--tls', tls);
     pushOpt(args, '--http-timeout', httpTimeout);
     // FTP-specific
-    if (service === 'ftp' && req.body.transferPassive === false) args.push('--no-transfer-passive');
+    if (service === 'ftp' && body.transferPassive === false) args.push('--no-transfer-passive');
   } else if (S3_SERVICES.includes(service)) {
     // Pattern: raidrivecli add s3 --bucket <b> --endpoint <url> --access-key-id <k>
     pushOpt(args, '--bucket', bucket);
@@ -426,10 +426,42 @@ app.post('/api/add', async (req, res) => {
   pushOpt(args, '--bandwidth-download', bandwidthDown);
   pushOpt(args, '--bandwidth-upload', bandwidthUp);
 
-  const result = await runCli(args);
+  return { args };
+}
+
+app.post('/api/add', async (req, res) => {
+  const b = buildAddArgs(req.body);
+  if (b.error) return res.status(400).json({ ok: false, output: b.error });
+  const result = await runCli(b.args);
   invalidateCli();
   res.json(result);
 });
+
+// ── POST /api/edit ────────────────────────────────────────
+// raidrivecli has no "edit": replace = unmount + remove + add under the same label.
+// Arguments are validated before anything is removed.
+app.post('/api/edit', async (req, res) => {
+  const { oldLabel } = req.body || {};
+  if (!oldLabel) return res.status(400).json({ ok: false, output: 'oldLabel is required' });
+  const b = buildAddArgs({ ...req.body, label: oldLabel });
+  if (b.error) return res.status(400).json({ ok: false, output: b.error });
+  invalidateCli();
+  const was = (await getMountsCached().catch(() => [])).find(m => m.label === oldLabel);
+  const wasMounted = !!was && /connected|mounted/i.test(was.state || '') && !/dis|un/i.test(was.state || '');
+  const log = [];
+  if (wasMounted) log.push('[unmount] ' + (await runCli(['unmount', oldLabel, '-y'])).output);
+  const rm = await runCli(['remove', oldLabel, '-y']);
+  log.push('[remove] ' + rm.output);
+  if (!rm.ok) { invalidateCli(); return res.json({ ok: false, output: log.join('\n') }); }
+  const add = await runCli(b.args);
+  log.push('[add] ' + add.output);
+  if (add.ok && wasMounted) log.push('[mount] ' + (await runCli(['mount', oldLabel])).output);
+  invalidateCli();
+  if (!add.ok) log.push('', '⚠ 旧配置已删除但新配置添加失败，请修正后在「添加存储」中重新添加。');
+  res.json({ ok: add.ok, output: log.join('\n') });
+});
+
+
 
 // ── POST /api/mount ──────────────────────────────────────
 app.post('/api/mount', async (req, res) => {

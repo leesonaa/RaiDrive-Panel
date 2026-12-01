@@ -179,7 +179,7 @@
 
     <!-- Add -->
     <div class="page" id="page-add">
-      <div class="page-header"><div><h1>添加存储</h1><p>根据存储类型填写对应参数</p></div></div>
+      <div class="page-header"><div><h1 id="add-title">添加存储</h1><p id="add-sub">根据存储类型填写对应参数</p></div></div>
 
       <div class="card">
         <div class="form-group">
@@ -284,8 +284,9 @@
         <div style="display:flex;gap:8px">
           <button class="btn btn-primary" id="btn-add" onclick="doAdd()">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-            添加并挂载
+            <span id="btn-add-txt">添加并挂载</span>
           </button>
+          <button class="btn btn-ghost" id="btn-add-cancel" style="display:none" onclick="cancelEdit()">取消编辑</button>
         </div>
       </div>
 

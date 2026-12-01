@@ -132,7 +132,7 @@ main { flex: 1; min-width: 0; }
 
 /* ── Drive ledger (mounts, sync jobs) ────────────────────── */
 .mount-list { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); overflow: hidden; box-shadow: var(--card-shadow); }
-.mount-head, .mount-card { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(90px, .6fr) minmax(0, 1.1fr) 104px 176px; gap: 16px; align-items: center; padding: 13px 20px; }
+.mount-head, .mount-card { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(90px, .6fr) minmax(0, 1.1fr) 104px 236px; gap: 16px; align-items: center; padding: 13px 20px; }
 .mount-head { padding-top: 11px; padding-bottom: 11px; font-size: 12.5px; color: var(--faint); border-bottom: 1px solid var(--line); }
 .mount-main { display: flex; align-items: center; gap: 13px; min-width: 0; }
 .mount-svc { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
